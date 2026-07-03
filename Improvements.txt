@@ -1,0 +1,46 @@
+most improving habit etc on dashboaard
+best/worst on dashboaard
+improvement on dashboaard like today is 20 % betteer than yesterday
+not childish achivements but real achivements eg; 1st positive week, beat yesterday, recovery hero, consistency master, morning warrior etc like in chess app
+make it beautiful , like animations, spacing, typography, icons, smooth transitions like UI should feel extra premium. 
+users would be able to costumize app theme with their choice. 
+seperate profile page including (👤 Profile Header
+├── Avatar
+├── Name
+├── Level + XP
+├── Current Streak
+
+📊 Statistics
+
+🎯 Current Goal
+
+🧠 AI Insights
+
+🏆 Achievements Gallery
+
+📅 Activity Calendar
+
+❤️ Favorite Habits
+
+🏅 Challenges
+
+⚙ Settings
+
+☁ Data & Privacy
+
+💬 Support
+
+🚪 Logout)
+forget password should work. 
+users would be able to compare their scores with others or automatically, user with highest score would be shown on dashboard. 
+AI mode would also be there where users would be able to discuss any problem regarding their  habits and AI mode would answer in the perfect way.
+set theme as light by default . user could change it later by their choice but by default light theme . 
+user would be able to add username.
+add widget
+
+
+
+
+
+
+

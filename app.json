@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "QuitX",
+    "slug": "quitx",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0D0D0D"
+    },
+    "android": {
+      "package": "com.quitx.app"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "52315281-2478-4635-8c57-2dd994e3f94f"
+      }
+    }
+  }
+}
