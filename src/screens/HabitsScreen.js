@@ -2,14 +2,16 @@ import { useState, useEffect, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   SafeAreaView, StatusBar, TextInput, Modal, Alert, Animated,
+  KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { auth } from '../firebase/config';
-import { getUserHabits, addHabit, deleteHabit } from '../services/habitService';
+import { getUserHabits, addHabit, deleteHabit , updateHabit } from '../services/habitService';
 import {
   requestNotificationPermission, scheduleDailyReminder,
   cancelReminderForHabit, sendTestNotification,
+  getAllReminders,toggleReminder,
 } from '../services/notificationService';
 
 export default function HabitsScreen() {
@@ -25,6 +27,13 @@ export default function HabitsScreen() {
   const [reminderHour, setReminderHour] = useState('08');
   const [reminderMinute, setReminderMinute] = useState('00');
   const [loading, setLoading] = useState(false);
+  const [activeReminders, setActiveReminders] = useState({});
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editingHabit, setEditingHabit] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [editScore, setEditScore] = useState('');
+  const [habitEmoji, setHabitEmoji] = useState('✅');
 
   const headerAnim = useRef(new Animated.Value(0)).current;
   const goodAnim = useRef(new Animated.Value(0)).current;
@@ -33,14 +42,15 @@ export default function HabitsScreen() {
   const modalFade = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    loadHabits();
-    requestNotificationPermission();
-    Animated.stagger(100, [
-      Animated.spring(headerAnim, { toValue: 1, useNativeDriver: true, tension: 70, friction: 9 }),
-      Animated.spring(goodAnim, { toValue: 1, useNativeDriver: true, tension: 70, friction: 9 }),
-      Animated.spring(badAnim, { toValue: 1, useNativeDriver: true, tension: 70, friction: 9 }),
-    ]).start();
-  }, []);
+  loadHabits();
+  setupNotifications();
+  loadReminders();
+  Animated.stagger(100, [
+    Animated.spring(headerAnim, { toValue: 1, useNativeDriver: true, tension: 70, friction: 9 }),
+    Animated.spring(goodAnim, { toValue: 1, useNativeDriver: true, tension: 70, friction: 9 }),
+    Animated.spring(badAnim, { toValue: 1, useNativeDriver: true, tension: 70, friction: 9 }),
+  ]).start();
+}, []);
 
   function openModal(type) {
     setHabitType(type);
@@ -61,6 +71,7 @@ export default function HabitsScreen() {
       setModalVisible(false);
       setHabitName('');
       setHabitScore('');
+      setHabitEmoji('✅');
     });
   }
 
@@ -85,12 +96,82 @@ export default function HabitsScreen() {
   }
 
   async function loadHabits() {
-    const userId = auth.currentUser?.uid;
-    if (!userId) return;
-    const habits = await getUserHabits(userId);
-    setGoodHabits(habits.filter(h => h.type === 'good'));
-    setBadHabits(habits.filter(h => h.type === 'bad'));
+  const userId = auth.currentUser?.uid;
+  if (!userId) return;
+
+  const habits = await getUserHabits(userId);
+
+  console.log("All habits:", habits);
+  console.log("Habit count:", habits.length);
+
+  setGoodHabits(habits.filter(h => h.type === 'good'));
+  setBadHabits(habits.filter(h => h.type === 'bad'));
+}
+
+  async function setupNotifications() {
+  const granted = await requestNotificationPermission();
+  setNotificationsEnabled(granted);
+}
+
+  async function handleTestReminder() {
+  if (!notificationsEnabled) {
+    Alert.alert(
+      'Enable Notifications',
+      'Notification permission is required to send a test reminder. Enable it in your device settings for this app.',
+      [{ text: 'OK' }]
+    );
+    return;
   }
+  await sendTestNotification();
+  Alert.alert('✅ Sent', 'A test notification should appear in about 5 seconds — even here in Expo Go.');
+}
+
+  async function loadReminders() {
+  const reminders = await getAllReminders();
+  const map = {};
+  reminders.forEach(r => {
+    if (r.habitName) {
+      map[r.habitName] = {
+        id: r.id,
+        hour: r.hour,
+        minute: r.minute,
+        enabled: true,
+      };
+    }
+  });
+  setActiveReminders(map);
+}
+
+async function handleDeleteReminder(habitName) {
+  Alert.alert(
+    'Delete Reminder',
+    `Remove the reminder for "${habitName}"?`,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          await cancelReminderForHabit(habitName);
+          await loadReminders();
+        },
+      },
+    ]
+  );
+}
+
+async function handleToggleReminder(habit) {
+  const existing = activeReminders[habit.name];
+  if (!existing) {
+    openReminderModal(habit);
+    return;
+  }
+  await toggleReminder(habit.name, !existing.enabled, existing.hour, existing.minute);
+  setActiveReminders(prev => ({
+    ...prev,
+    [habit.name]: { ...existing, enabled: !existing.enabled },
+  }));
+}
 
   async function handleAddHabit() {
     if (!habitName.trim()) {
@@ -107,8 +188,11 @@ export default function HabitsScreen() {
       ? Math.abs(Number(habitScore))
       : -Math.abs(Number(habitScore));
     const result = await addHabit(userId, {
-      name: habitName.trim(), score: finalScore, type: habitType,
-    });
+        name: habitName.trim(),
+        score: finalScore,
+        type: habitType,
+        emoji: habitEmoji,
+      }); 
     setLoading(false);
     if (result.success) {
       closeModal();
@@ -118,20 +202,68 @@ export default function HabitsScreen() {
     }
   }
 
-  async function handleDeleteHabit(habit) {
-    Alert.alert('Delete Habit', `Remove "${habit.name}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete', style: 'destructive',
-        onPress: async () => {
-          const userId = auth.currentUser?.uid;
-          await cancelReminderForHabit(habit.name);
-          await deleteHabit(userId, habit.id);
-          loadHabits();
-        },
+ async function handleDeleteHabit(habit) {
+  Alert.alert('Delete Habit', `Remove "${habit.name}"? Any reminders for this habit will also be cancelled.`, [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Delete', style: 'destructive',
+      onPress: async () => {
+        const userId = auth.currentUser?.uid;
+        await cancelReminderForHabit(habit.name);
+        await deleteHabit(userId, habit.id);
+        loadHabits();
+        loadReminders();
       },
-    ]);
+    },
+ ]
+);
+}
+    function openEditModal(habit) {
+  setEditingHabit(habit);
+  setEditName(habit.name);
+  setEditScore(String(Math.abs(habit.score)));
+  setEditModalVisible(true);
+  modalSlide.setValue(400);
+  modalFade.setValue(0);
+  Animated.parallel([
+    Animated.spring(modalSlide, { toValue: 0, useNativeDriver: true, tension: 65, friction: 10 }),
+    Animated.timing(modalFade, { toValue: 1, duration: 250, useNativeDriver: true }),
+  ]).start();
+}
+
+function closeEditModal() {
+  Animated.parallel([
+    Animated.spring(modalSlide, { toValue: 400, useNativeDriver: true, tension: 80 }),
+    Animated.timing(modalFade, { toValue: 0, duration: 200, useNativeDriver: true }),
+  ]).start(() => {
+    setEditModalVisible(false);
+    setEditingHabit(null);
+  });
+}
+
+async function handleEditHabit() {
+  if (!editName.trim()) {
+    Alert.alert('Missing Name', 'Please enter a habit name.');
+    return;
   }
+  if (!editScore || isNaN(editScore) || Number(editScore) <= 0) {
+    Alert.alert('Invalid Score', 'Please enter a valid positive number.');
+    return;
+  }
+  const finalScore = editingHabit.type === 'good'
+    ? Math.abs(Number(editScore))
+    : -Math.abs(Number(editScore));
+  const result = await updateHabit(editingHabit.id, {
+    name: editName.trim(),
+    score: finalScore,
+  });
+  if (result.success) {
+    closeEditModal();
+    loadHabits();
+  } else {
+    Alert.alert('Error', 'Could not update habit. Try again.');
+  }
+}
 
   async function handleSetReminder() {
     const hour = parseInt(reminderHour);
@@ -143,6 +275,7 @@ export default function HabitsScreen() {
       Alert.alert('Invalid Time', 'Minute must be between 0 and 59.'); return;
     }
     await scheduleDailyReminder(hour, minute, selectedHabit.name);
+    await loadReminders();
     closeReminderModal();
     Alert.alert('✅ Reminder Set', `Daily reminder for "${selectedHabit.name}" at ${reminderHour}:${reminderMinute}`);
   }
@@ -169,13 +302,28 @@ export default function HabitsScreen() {
               {totalHabits === 0 ? 'No habits yet — add one below' : `${totalHabits} habit${totalHabits !== 1 ? 's' : ''} tracked`}
             </Text>
           </View>
-          <TouchableOpacity
-            style={s.notifBtn}
-            onPress={() => sendTestNotification()}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="notifications-outline" size={21} color={colors.primary} />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <TouchableOpacity
+              style={s.notifBtn}
+              onPress={handleTestReminder}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="flash-outline" size={21} color={colors.primary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={s.notifBtn}
+              onPress={() => Alert.alert(
+                '🔔 Notifications',
+                notificationsEnabled
+                  ? 'Reminders are enabled and will fire locally, even here in Expo Go. Remote push notifications (sent from a server) need a full app build — but your daily habit reminders are local and work right now.'
+                  : 'Notification permission isn\'t granted yet. Enable notifications for this app in your device settings, then reopen the app.',
+                [{ text: 'Got it' }]
+              )}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="notifications-outline" size={21} color={colors.primary} />
+            </TouchableOpacity>
+          </View>
         </Animated.View>
 
         {/* ── Summary Row ── */}
@@ -236,13 +384,17 @@ export default function HabitsScreen() {
             ) : (
               goodHabits.map((habit, i) => (
                 <HabitRow
-                  key={habit.id}
-                  habit={habit}
-                  colors={colors}
-                  delay={i * 55}
-                  onDelete={() => handleDeleteHabit(habit)}
-                  onReminder={() => openReminderModal(habit)}
-                />
+                key={habit.id}
+                habit={habit}
+                colors={colors}
+                delay={i * 60}
+                onDelete={() => handleDeleteHabit(habit)}
+                onReminder={() => openReminderModal(habit)}
+                onEdit={() => openEditModal(habit)}
+                onDeleteReminder={() => handleDeleteReminder(habit.name)}
+                onToggleReminder={() => handleToggleReminder(habit)}
+                activeReminder={activeReminders[habit.name]}
+              />  
               ))
             )}
           </View>
@@ -283,13 +435,16 @@ export default function HabitsScreen() {
             ) : (
               badHabits.map((habit, i) => (
                 <HabitRow
-                  key={habit.id}
-                  habit={habit}
-                  colors={colors}
-                  delay={i * 55}
-                  onDelete={() => handleDeleteHabit(habit)}
-                  onReminder={() => openReminderModal(habit)}
-                />
+                key={habit.id}
+                habit={habit}
+                colors={colors}
+                delay={i * 60}
+                onDelete={() => handleDeleteHabit(habit)}
+                onReminder={() => openReminderModal(habit)}
+                onEdit={() => openEditModal(habit)}
+                onDeleteReminder={() => handleDeleteReminder(habit.name)}
+                activeReminder={activeReminders[habit.name]}
+              />
               ))
             )}
           </View>
@@ -325,6 +480,31 @@ export default function HabitsScreen() {
                 ? 'This will earn you points every time you log it'
                 : 'This will cost you points every time you log it'}
             </Text>
+
+            {/* Emoji Picker */}
+            <Text style={s.inputLabel}>Choose Emoji</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 18 }}>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                {(habitType === 'good'
+                  ? ['✅','🏃','📚','💧','🧘','🥗','💪','🌅','🎯','🍎','😴','🧠']
+                  : ['🚫','📱','🍕','🚬','🍺','😴','🎮','💸','🍔','😤']
+                ).map(em => (
+                  <TouchableOpacity
+                    key={em}
+                    onPress={() => setHabitEmoji(em)}
+                    style={{
+                      width: 44, height: 44, borderRadius: 12,
+                      backgroundColor: habitEmoji === em ? colors.primary + '25' : colors.surface,
+                      borderWidth: 1.5,
+                      borderColor: habitEmoji === em ? colors.primary : colors.border,
+                      justifyContent: 'center', alignItems: 'center',
+                    }}
+                  >
+                    <Text style={{ fontSize: 22 }}>{em}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </ScrollView>
 
             <Text style={s.inputLabel}>Habit Name</Text>
             <TextInput
@@ -387,70 +567,164 @@ export default function HabitsScreen() {
         animationType="none"
         onRequestClose={closeReminderModal}
       >
-        <Animated.View style={[s.modalOverlay, { opacity: modalFade }]}>
-          <TouchableOpacity style={{ flex: 1 }} onPress={closeReminderModal} activeOpacity={1} />
-          <Animated.View style={[s.modalBox, { transform: [{ translateY: modalSlide }] }]}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+        >
+          <Animated.View style={[s.modalOverlay, { opacity: modalFade }]}>
+            <TouchableOpacity style={{ flex: 1 }} onPress={closeReminderModal} activeOpacity={1} />
+            <Animated.View style={[s.modalBox, { transform: [{ translateY: modalSlide }] }]}>
 
-            <View style={[s.modalAccent, { backgroundColor: colors.primary }]} />
-            <View style={[s.handleBar, { backgroundColor: colors.border }]} />
+              <View style={[s.modalAccent, { backgroundColor: colors.primary }]} />
+              <View style={[s.handleBar, { backgroundColor: colors.border }]} />
 
-            <Text style={s.modalTitle}>⏰ Set Reminder</Text>
-            <Text style={s.modalSubtitle}>{selectedHabit?.name}</Text>
+              <Text style={s.modalTitle}>⏰ Set Reminder</Text>
+              <Text style={s.modalSubtitle}>{selectedHabit?.name}</Text>
 
-            <Text style={s.inputLabel}>Time (24-hour format)</Text>
-            <View style={s.timeRow}>
-              <View style={s.timeInputWrapper}>
-                <TextInput
-                  style={[s.timeInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
-                  placeholder="08"
-                  placeholderTextColor={colors.textSecondary}
-                  value={reminderHour}
-                  onChangeText={setReminderHour}
-                  keyboardType="numeric"
-                  maxLength={2}
-                />
-                <Text style={[s.timeUnit, { color: colors.textSecondary }]}>hr</Text>
+              <Text style={s.inputLabel}>Time (24-hour format)</Text>
+              <View style={s.timeRow}>
+                <View style={s.timeInputWrapper}>
+                  <TextInput
+                    style={[s.timeInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+                    placeholder="08"
+                    placeholderTextColor={colors.textSecondary}
+                    value={reminderHour}
+                    onChangeText={setReminderHour}
+                    keyboardType="numeric"
+                    maxLength={2}
+                  />
+                  <Text style={[s.timeUnit, { color: colors.textSecondary }]}>hr</Text>
+                </View>
+                <Text style={[s.timeColon, { color: colors.textSecondary }]}>:</Text>
+                <View style={s.timeInputWrapper}>
+                  <TextInput
+                    style={[s.timeInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+                    placeholder="00"
+                    placeholderTextColor={colors.textSecondary}
+                    value={reminderMinute}
+                    onChangeText={setReminderMinute}
+                    keyboardType="numeric"
+                    maxLength={2}
+                  />
+                  <Text style={[s.timeUnit, { color: colors.textSecondary }]}>min</Text>
+                </View>
               </View>
-              <Text style={[s.timeColon, { color: colors.textSecondary }]}>:</Text>
-              <View style={s.timeInputWrapper}>
-                <TextInput
-                  style={[s.timeInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
-                  placeholder="00"
-                  placeholderTextColor={colors.textSecondary}
-                  value={reminderMinute}
-                  onChangeText={setReminderMinute}
-                  keyboardType="numeric"
-                  maxLength={2}
-                />
-                <Text style={[s.timeUnit, { color: colors.textSecondary }]}>min</Text>
-              </View>
-            </View>
 
-            <View style={[s.reminderPreview, { backgroundColor: colors.primary + '12', borderColor: colors.primary + '33' }]}>
-              <Ionicons name="alarm-outline" size={16} color={colors.primary} />
-              <Text style={[s.reminderPreviewText, { color: colors.primary }]}>
-                Daily reminder at {reminderHour || '08'}:{reminderMinute || '00'}
+              <View style={[s.reminderPreview, { backgroundColor: colors.primary + '12', borderColor: colors.primary + '33' }]}>
+                <Ionicons name="alarm-outline" size={16} color={colors.primary} />
+                <Text style={[s.reminderPreviewText, { color: colors.primary }]}>
+                  Daily reminder at {reminderHour || '08'}:{reminderMinute || '00'}
+                </Text>
+              </View>
+
+              <View style={s.modalBtns}>
+                <TouchableOpacity style={s.cancelBtn} onPress={closeReminderModal}>
+                  <Text style={[s.cancelBtnText, { color: colors.textSecondary }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[s.saveBtn, { backgroundColor: colors.primary }]}
+                  onPress={handleSetReminder}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="alarm-outline" size={16} color="#fff" />
+                  <Text style={s.saveBtnText}>Set Reminder</Text>
+                </TouchableOpacity>
+              </View>
+            </Animated.View>
+          </Animated.View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Edit Habit Modal ── */}
+    <Modal
+      visible={editModalVisible}
+      transparent
+      animationType="none"
+      onRequestClose={closeEditModal}
+    >
+      <Animated.View style={[s.modalOverlay, { opacity: modalFade }]}>
+        <TouchableOpacity style={{ flex: 1 }} onPress={closeEditModal} activeOpacity={1} />
+        <Animated.View style={[s.modalBox, { transform: [{ translateY: modalSlide }] }]}>
+          <View style={[s.modalAccent, {
+            backgroundColor: editingHabit?.type === 'good' ? colors.success : colors.danger,
+          }]} />
+          <View style={[s.handleBar, { backgroundColor: colors.border }]} />
+
+          <Text style={s.modalTitle}>✏️ Edit Habit</Text>
+          <Text style={s.modalSubtitle}>{editingHabit?.name}</Text>
+
+          <Text style={s.inputLabel}>Habit Name</Text>
+          <TextInput
+            style={s.input}
+            placeholder="Habit name"
+            placeholderTextColor={colors.textSecondary}
+            value={editName}
+            onChangeText={setEditName}
+            autoFocus
+          />
+
+          <Text style={s.inputLabel}>Points</Text>
+          <TextInput
+            style={s.input}
+            placeholder="e.g. 10"
+            placeholderTextColor={colors.textSecondary}
+            value={editScore}
+            onChangeText={setEditScore}
+            keyboardType="numeric"
+          />
+
+          {editScore ? (
+            <View style={[s.previewPill, {
+              backgroundColor: editingHabit?.type === 'good'
+                ? colors.success + '18'
+                : colors.danger + '18',
+            }]}>
+              <Ionicons
+                name={editingHabit?.type === 'good' ? 'arrow-up' : 'arrow-down'}
+                size={13}
+                color={editingHabit?.type === 'good' ? colors.success : colors.danger}
+              />
+              <Text style={{
+                fontSize: 13, fontWeight: '800',
+                color: editingHabit?.type === 'good' ? colors.success : colors.danger,
+              }}>
+                {editingHabit?.type === 'good' ? `+${editScore}` : `-${editScore}`} pts per log
               </Text>
             </View>
+          ) : null}
 
-            <View style={s.modalBtns}>
-              <TouchableOpacity style={s.cancelBtn} onPress={closeReminderModal}>
-                <Text style={[s.cancelBtnText, { color: colors.textSecondary }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[s.saveBtn, { backgroundColor: colors.primary }]}
-                onPress={handleSetReminder}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="alarm-outline" size={16} color="#fff" />
-                <Text style={s.saveBtnText}>Set Reminder</Text>
-              </TouchableOpacity>
-            </View>
-          </Animated.View>
+          <View style={s.modalBtns}>
+            <TouchableOpacity style={s.cancelBtn} onPress={closeEditModal}>
+              <Text style={[s.cancelBtnText, { color: colors.textSecondary }]}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.saveBtn, {
+                backgroundColor: editingHabit?.type === 'good' ? colors.success : colors.danger,
+              }]}
+              onPress={handleEditHabit}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="checkmark" size={18} color="#fff" />
+              <Text style={s.saveBtnText}>Save Changes</Text>
+            </TouchableOpacity>
+          </View>
         </Animated.View>
-      </Modal>
+      </Animated.View>
+    </Modal>
+
+        {/* Floating Add Button */}
+        <TouchableOpacity
+          style={[s.fab, { backgroundColor: colors.primary }]}
+          onPress={() => openModal('good')}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="add" size={28} color="#fff" />
+        </TouchableOpacity>
+
     </SafeAreaView>
   );
+
 }
 
 function EmptyHabitBox({ emoji, text, colors }) {
@@ -469,89 +743,108 @@ function EmptyHabitBox({ emoji, text, colors }) {
   );
 }
 
-function HabitRow({ habit, onDelete, onReminder, colors, delay = 0 }) {
-  const mountAnim = useRef(new Animated.Value(0)).current;
-  const deleteScale = useRef(new Animated.Value(1)).current;
-  const isPositive = habit.score > 0;
-  const accentColor = isPositive ? colors.success : colors.danger;
+function HabitRow({ habit, onDelete, onReminder, onEdit, onDeleteReminder, onToggleReminder, activeReminder, colors, delay = 0 }) {
+  const entryAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    setTimeout(() => {
-      Animated.spring(mountAnim, {
-        toValue: 1, useNativeDriver: true, tension: 75, friction: 9,
-      }).start();
-    }, delay);
+    Animated.spring(entryAnim, {
+      toValue: 1, useNativeDriver: true,
+      tension: 60, friction: 8, delay,
+    }).start();
   }, []);
 
-  function handleDeletePress() {
-    Animated.sequence([
-      Animated.spring(deleteScale, { toValue: 0.85, useNativeDriver: true, speed: 80 }),
-      Animated.spring(deleteScale, { toValue: 1, useNativeDriver: true, speed: 80 }),
-    ]).start(() => onDelete());
+  const isPositive = habit.score > 0;
+  const accentColor = isPositive ? colors.success : colors.danger;
+  const hasReminder = !!activeReminder;
+
+  function formatTime(hour, minute) {
+    const h = hour % 12 || 12;
+    const m = String(minute).padStart(2, '0');
+    const ampm = hour < 12 ? 'AM' : 'PM';
+    return `${h}:${m} ${ampm}`;
   }
 
   return (
     <Animated.View style={{
-      opacity: mountAnim,
-      transform: [
-        { translateX: mountAnim.interpolate({ inputRange: [0, 1], outputRange: [-20, 0] }) },
-      ],
+      opacity: entryAnim,
+      transform: [{ translateX: entryAnim.interpolate({ inputRange: [0, 1], outputRange: [-20, 0] }) }],
+      marginBottom: 10,
     }}>
       <View style={{
-        flexDirection: 'row', alignItems: 'center',
-        backgroundColor: colors.card, borderRadius: 18,
-        marginBottom: 10, borderWidth: 1,
-        borderColor: colors.border, overflow: 'hidden',
+        backgroundColor: colors.card,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: hasReminder ? colors.primary + '44' : colors.border,
+        overflow: 'hidden',
       }}>
-        {/* Left color bar */}
-        <View style={{ width: 4, alignSelf: 'stretch', backgroundColor: accentColor }} />
+        {/* Main Row */}
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ width: 4, minHeight: 64, backgroundColor: accentColor }} />
+          <View style={{ flex: 1, paddingVertical: 14, paddingHorizontal: 14 }}>
+           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+            <Text style={{ fontSize: 20 }}>
+              {habit.emoji || (habit.score > 0 ? '✅' : '⚠️')}
+            </Text>
 
-        {/* Info */}
-        <View style={{ flex: 1, paddingVertical: 15, paddingHorizontal: 14 }}>
-          <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, letterSpacing: -0.2 }}>
-            {habit.name}
-          </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 5 }}>
-            <View style={{
-              paddingHorizontal: 8, paddingVertical: 2,
-              borderRadius: 8, backgroundColor: accentColor + '18',
-            }}>
-              <Text style={{ fontSize: 11, fontWeight: '800', color: accentColor }}>
-                {isPositive ? `+${habit.score}` : habit.score} pts
-              </Text>
-            </View>
-            <Text style={{ fontSize: 11, color: colors.textSecondary }}>per log</Text>
+            <Text style={{ fontSize: 16, fontWeight: '600', color: colors.text }}>
+              {habit.name}
+            </Text>
           </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+              <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: accentColor + '18' }}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: accentColor }}>
+                  {isPositive ? `+${habit.score}` : habit.score} pts
+                </Text>
+              </View>
+              {hasReminder && (
+                <Text style={{ fontSize: 11, color: colors.primary }}>
+                  ⏰ {formatTime(activeReminder.hour, activeReminder.minute)}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          {/* Action buttons */}
+          <TouchableOpacity onPress={onEdit} style={{ padding: 10 }}>
+            <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={onReminder} style={{ padding: 10 }}>
+            <Ionicons
+              name={hasReminder ? 'alarm' : 'alarm-outline'}
+              size={18}
+              color={hasReminder ? colors.primary : colors.textSecondary}
+            />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={onDelete} style={{ padding: 10, marginRight: 4 }}>
+            <Ionicons name="trash-outline" size={18} color={colors.danger} />
+          </TouchableOpacity>
         </View>
 
-        {/* Reminder button */}
-        <TouchableOpacity
-          onPress={onReminder}
-          style={{
-            width: 38, height: 38, borderRadius: 19,
-            backgroundColor: colors.primary + '14',
-            justifyContent: 'center', alignItems: 'center',
-            marginRight: 6,
-          }}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="alarm-outline" size={18} color={colors.primary} />
-        </TouchableOpacity>
-
-        {/* Delete button */}
-        <Animated.View style={{ transform: [{ scale: deleteScale }], marginRight: 12 }}>
-          <TouchableOpacity
-            onPress={handleDeletePress}
-            style={{
-              width: 38, height: 38, borderRadius: 19,
-              backgroundColor: colors.danger + '14',
-              justifyContent: 'center', alignItems: 'center',
-            }}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="trash-outline" size={17} color={colors.danger} />
-          </TouchableOpacity>
-        </Animated.View>
+        {/* Reminder management bar — only shows when reminder is active */}
+        {hasReminder && (
+          <View style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: 16,
+            paddingVertical: 8,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+            backgroundColor: colors.primary + '08',
+          }}>
+            <Text style={{ fontSize: 12, color: colors.primary, fontWeight: '600' }}>
+              Daily reminder at {formatTime(activeReminder.hour, activeReminder.minute)}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <TouchableOpacity onPress={onReminder}>
+                <Text style={{ fontSize: 12, color: colors.textSecondary }}>Edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onDeleteReminder}>
+                <Text style={{ fontSize: 12, color: colors.danger }}>Remove</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
       </View>
     </Animated.View>
   );
@@ -675,4 +968,21 @@ const makeStyles = (colors) => StyleSheet.create({
     padding: 14, borderRadius: 14, borderWidth: 1, marginBottom: 8,
   },
   reminderPreviewText: { fontSize: 13, fontWeight: '700' },
+
+fab: {
+  position: 'absolute',
+  right: 20,
+  bottom: 24,
+  width: 58,
+  height: 58,
+  borderRadius: 29,
+  justifyContent: 'center',
+  alignItems: 'center',
+  shadowColor: '#000',
+  shadowOffset: { width: 0, height: 4 },
+  shadowOpacity: 0.25,
+  shadowRadius: 10,
+  elevation: 8,
+},
+
 });

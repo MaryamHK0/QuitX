@@ -419,3 +419,32 @@ function getLast7DaysTotal(scoreByDate) {
   }
   return total;
 }
+
+export async function getAchievementProgress(userId) {
+  try {
+    const entries = await getAllEntries(userId);
+    const habits = await getAllHabits(userId);
+    const activeDays = [...new Set(entries.map(e => e.date))].sort();
+    const totalLogs = entries.length;
+    const totalScore = entries.reduce((sum, e) => sum + e.score, 0);
+    const currentStreak = calculateStreak(activeDays);
+
+    return {
+      first_log: { current: Math.min(totalLogs, 1), target: 1 },
+      first_win: { current: totalScore > 0 ? 1 : 0, target: 1 },
+      streak_3: { current: Math.min(currentStreak, 3), target: 3 },
+      streak_7: { current: Math.min(currentStreak, 7), target: 7 },
+      streak_14: { current: Math.min(currentStreak, 14), target: 14 },
+      consistency_master: { current: Math.min(currentStreak, 30), target: 30 },
+      iron_will: { current: Math.min(currentStreak, 100), target: 100 },
+      century_club: { current: Math.min(totalScore, 100), target: 100 },
+      score_500: { current: Math.min(totalScore, 500), target: 500 },
+      log_50: { current: Math.min(totalLogs, 50), target: 50 },
+      log_legend: { current: Math.min(totalLogs, 100), target: 100 },
+      log_500: { current: Math.min(totalLogs, 500), target: 500 },
+      habit_builder: { current: Math.min(habits.length, 5), target: 5 },
+    };
+  } catch {
+    return {};
+  }
+}

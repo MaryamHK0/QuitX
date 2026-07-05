@@ -150,10 +150,12 @@ async function handleDeleteAccount() {
             <Text style={[s.rankText, { color: lifeRank.color }]}>{lifeRank.rank}</Text>
           </View>
 
+
+          {/* Streak */}
           <View style={s.streakRow}>
-{streakData.longestStreak > 0 && (
-  <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-    <View style={[s.streakRow, { flex: 1, justifyContent: 'center' }]}>
+        {streakData.longestStreak > 0 && (
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+            <View style={[s.streakRow, { flex: 1, justifyContent: 'center' }]}>
       <Text style={s.streakNumber}>{streakData.longestStreak}</Text>
       <Text style={s.streakLabel}> best streak</Text>
     </View>

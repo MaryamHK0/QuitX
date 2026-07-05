@@ -40,12 +40,14 @@ export async function getTodayHabits(userId) {
 export async function addHabit(userId, habit) {
   try {
     await addDoc(collection(db, 'habits'), {
-      userId,
-      name: habit.name,
-      score: habit.score,
-      type: habit.type,
-      createdAt: Timestamp.now(),
-    });
+  userId,
+  name: habit.name,
+  score: habit.score,
+  type: habit.type,
+  emoji: habit.emoji || (habit.type === 'good' ? '✅' : '⚠️'),
+  color: habit.color || (habit.type === 'good' ? '#4CAF50' : '#EF4444'),
+  createdAt: Timestamp.now(),
+});
 
     return { success: true };
   } catch (error) {
@@ -118,5 +120,24 @@ export async function updateHabit(habitId, updates) {
   } catch (error) {
     console.error('Error updating habit:', error);
     return { success: false };
+  }
+}
+
+export async function getYesterdayScore(userId) {
+  try {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = yesterday.toISOString().split('T')[0];
+    const q = query(
+      collection(db, 'entries'),
+      where('userId', '==', userId),
+      where('date', '==', yesterdayStr)
+    );
+    const snapshot = await getDocs(q);
+    let total = 0;
+    snapshot.docs.forEach(doc => { total += doc.data().score; });
+    return total;
+  } catch (error) {
+    return 0;
   }
 }

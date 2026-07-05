@@ -8,9 +8,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { auth } from '../firebase/config';
 import { getTodayHabits, logHabit, getTodayScore, getYesterdayScore } from '../services/habitService';
-import { checkAndAwardAchievements, getEarnedAchievements, ALL_ACHIEVEMENTS } from '../services/achievementService';
 import { seedDummyData } from '../services/dummyDataService';
 import { getStreakData, getStreakEmoji } from '../services/streakService';
+import { useFocusEffect } from '@react-navigation/native';
+import { useCallback } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import { checkAndAwardAchievements, getEarnedAchievements, ALL_ACHIEVEMENTS, getAchievementProgress } from '../services/achievementService';
 
 const { width } = Dimensions.get('window');
 
@@ -30,6 +33,8 @@ export default function DashboardScreen({ navigation }) {
   const [worstHabit, setWorstHabit] = useState(null);
   const [seeding, setSeeding] = useState(false);
   const [streakData, setStreakData] = useState({ currentStreak: 0, longestStreak: 0, isStreakBroken: false, recoveryMessage: '' });
+  const [achievementProgress, setAchievementProgress] = useState({});
+  const [allTimeScore, setAllTimeScore] = useState(0);
   
   const achievementAnim = useRef(new Animated.Value(0)).current;
   const headerAnim = useRef(new Animated.Value(0)).current;
@@ -38,6 +43,7 @@ export default function DashboardScreen({ navigation }) {
   const insightAnim = useRef(new Animated.Value(0)).current;
   const listAnim = useRef(new Animated.Value(0)).current;
   const scoreScale = useRef(new Animated.Value(1)).current;
+  const [totalScore, setTotalScoreAll] = useState(0);
 
   useEffect(() => {
     setGreetingMessage();
@@ -50,6 +56,13 @@ export default function DashboardScreen({ navigation }) {
       Animated.spring(listAnim, { toValue: 1, useNativeDriver: true, tension: 65, friction: 9 }),
     ]).start();
   }, []);
+
+
+  useFocusEffect(
+  useCallback(() => {
+    loadDashboardData();
+  }, [])
+);
 
   function setGreetingMessage() {
     const hour = new Date().getHours();
@@ -77,13 +90,17 @@ export default function DashboardScreen({ navigation }) {
     }
     const score = await getTodayScore(userId);
     setTodayScore(score);
-    const yesterday = await getYesterdayScore(userId);
+    
+          const yesterday = await getYesterdayScore(userId);
     setYesterdayScore(yesterday);
     const streak = await getStreakData(userId);
-setStreakData(streak);
+    setStreakData(streak);
+    setAllTimeScore(streak.totalScore || 0);
     const newlyEarned = await checkAndAwardAchievements(userId);
     const allEarned = await getEarnedAchievements(userId);
     setEarnedAchievements(allEarned.map(a => a.id));
+    const progress = await getAchievementProgress(userId);
+    setAchievementProgress(progress);
     if (newlyEarned.length > 0) {
       const achievement = ALL_ACHIEVEMENTS.find(a => a.id === newlyEarned[0]);
       setNewAchievement(achievement);
@@ -163,6 +180,22 @@ setStreakData(streak);
     return 'Start logging your habits';
   }
 
+  function getDailyQuote() {
+  const quotes = [
+    "Small steps every day lead to remarkable change.",
+    "You are one habit away from a different life.",
+    "Progress, not perfection.",
+    "Discipline is choosing between what you want now and what you want most.",
+    "Every day is a chance to be better than yesterday.",
+    "The secret of getting ahead is getting started.",
+    "Success is the sum of small efforts repeated daily.",
+    "You don't rise to the level of your goals, you fall to the level of your systems.",
+    "Motivation gets you started. Habit keeps you going.",
+    "Be the best version of you.",
+  ];
+  return quotes[new Date().getDate() % quotes.length];
+}
+
   const comparison = getComparisonData();
   const s = makeStyles(colors);
 
@@ -175,10 +208,16 @@ setStreakData(streak);
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scroll}>
 
         {/* Header */}
-        <Animated.View style={[s.header, {
+       <Animated.View style={{
           opacity: headerAnim,
-          transform: [{ translateY: headerAnim.interpolate({ inputRange: [0, 1], outputRange: [-28, 0] }) }],
-        }]}>
+          transform: [{ translateY: headerAnim.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) }],
+        }}>
+          <LinearGradient
+            colors={[colors.primary, colors.primary + 'CC', colors.background]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={s.header}
+          >
           <View>
             <Text style={s.greeting}>{greeting} 👋</Text>
             <Text style={s.date}>{getTodayDate()}</Text>
@@ -197,13 +236,18 @@ setStreakData(streak);
                 <Ionicons name="flask-outline" size={18} color={colors.textSecondary} />
               )}
             </TouchableOpacity>
-            <View style={s.avatar}>
+            <TouchableOpacity
+              style={s.avatar}
+              onPress={() => navigation.navigate('Profile')}
+              activeOpacity={0.8}
+            >
               <Text style={s.avatarText}>
                 {auth.currentUser?.email?.[0]?.toUpperCase() || 'U'}
               </Text>
-            </View>
+            </TouchableOpacity>
           </View>
-        </Animated.View>
+       </LinearGradient>
+</Animated.View>
 
         {/* Score Card */}
         <Animated.View style={[s.scoreCard, {
@@ -253,6 +297,15 @@ setStreakData(streak);
             </View>
           )}
         </Animated.View>
+
+          {/* Daily Quote */}
+          <Animated.View style={[s.quoteCard, {
+            opacity: statsAnim,
+            transform: [{ translateY: statsAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }],
+          }]}>
+            <Text style={s.quoteIcon}>💬</Text>
+            <Text style={s.quoteText}>"{getDailyQuote()}"</Text>
+          </Animated.View>
 
         {/* Stats Row */}
         <Animated.View style={[s.statsRow, {
@@ -363,6 +416,34 @@ setStreakData(streak);
             </ScrollView>
           </Animated.View>
         )}
+{/* XP Level Bar */}
+<Animated.View style={[s.xpCard, {
+  opacity: statsAnim,
+  transform: [{ translateY: statsAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }],
+}]}>
+  {(() => {
+    const xp = getXPLevel(allTimeScore);
+    return (
+      <>
+        <View style={s.xpHeader}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={s.xpLevelBadge}>⚡ Level {xp.level}</Text>
+          </View>
+          <Text style={[s.xpScore, { color: colors.textSecondary }]}>
+            {xp.score} / {xp.max} XP
+          </Text>
+        </View>
+        <View style={[s.xpBarBg, { backgroundColor: colors.border }]}>
+          <Animated.View style={[s.xpBarFill, {
+            width: `${Math.round(xp.progress * 100)}%`,
+            backgroundColor: colors.primary,
+          }]} />
+        </View>
+      </>
+    );
+  })()}
+</Animated.View>
+
 
         {/* Good Habits */}
         <Animated.View style={{
@@ -447,25 +528,58 @@ setStreakData(streak);
                 contentContainerStyle={{ gap: 10, paddingRight: 20 }}
               >
                 {ALL_ACHIEVEMENTS.map(achievement => {
-                  const earned = earnedAchievements.includes(achievement.id);
-                  return (
-                    <View
-                      key={achievement.id}
-                      style={[
-                        s.badgeCard,
-                        earned && { borderColor: colors.primary + '55' },
-                        !earned && { opacity: 0.28 },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 26 }}>
-                        {earned ? achievement.icon : '🔒'}
-                      </Text>
-                      <Text style={[s.badgeTitle, !earned && { color: colors.textSecondary }]}>
-                        {achievement.title}
-                      </Text>
-                    </View>
-                  );
-                })}
+  const earned = earnedAchievements.includes(achievement.id);
+  const prog = achievementProgress[achievement.id];
+  const percent = prog ? prog.current / prog.target : 0;
+  const rarityColor =
+    achievement.rarity === 'legendary' ? '#FFD700' :
+    achievement.rarity === 'rare' ? colors.primary :
+    achievement.rarity === 'uncommon' ? colors.success :
+    colors.textSecondary;
+
+  return (
+    <View
+      key={achievement.id}
+      style={[
+        s.badgeCard,
+        { borderColor: earned ? rarityColor + '55' : colors.border },
+        !earned && { opacity: 0.75 },
+      ]}
+    >
+      {earned && (
+        <View style={[s.rarityDot, { backgroundColor: rarityColor }]} />
+      )}
+      <Text style={s.badgeIcon}>
+        {earned ? achievement.icon : '🔒'}
+      </Text>
+      <Text style={[s.badgeTitle, { color: earned ? colors.text : colors.textSecondary }]}>
+        {achievement.title}
+      </Text>
+      {earned ? (
+        <Text style={[s.badgeRarity, { color: rarityColor }]}>
+          {achievement.rarity}
+        </Text>
+      ) : prog && percent > 0 ? (
+        <View style={{ width: '100%', marginTop: 2 }}>
+          <View style={{
+            height: 3, backgroundColor: colors.border,
+            borderRadius: 2, overflow: 'hidden',
+          }}>
+            <View style={{
+              height: '100%',
+              width: `${Math.round(percent * 100)}%`,
+              backgroundColor: rarityColor,
+              borderRadius: 2,
+            }} />
+          </View>
+          <Text style={{ fontSize: 7, color: colors.textSecondary, textAlign: 'center', marginTop: 2 }}>
+            {prog.current}/{prog.target}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+})}
               </ScrollView>
             </View>
           )}
@@ -508,6 +622,7 @@ function HabitCard({ habit, isLogged, onLog, colors, delay = 0 }) {
     }, delay);
   }, []);
 
+  
   useEffect(() => {
     Animated.spring(checkAnim, { toValue: isLogged ? 1 : 0, useNativeDriver: true, tension: 80 }).start();
   }, [isLogged]);
@@ -537,18 +652,40 @@ function HabitCard({ habit, isLogged, onLog, colors, delay = 0 }) {
       }}>
         <View style={{ width: 4, alignSelf: 'stretch', backgroundColor: accentColor }} />
         <View style={{ flex: 1, paddingVertical: 16, paddingHorizontal: 14 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={{ fontSize: 18 }}>
+            {habit.emoji || (isPositive ? '✅' : '⚠️')}
+          </Text>
+
           <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, letterSpacing: -0.2 }}>
             {habit.name}
           </Text>
+        </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
             <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: accentColor + '18' }}>
               <Text style={{ fontSize: 11, fontWeight: '800', color: accentColor }}>
                 {isPositive ? `+${habit.score}` : habit.score} pts
               </Text>
             </View>
+            
             {isLogged && (
-              <Text style={{ fontSize: 11, color: colors.textSecondary, fontWeight: '500' }}>logged ✓</Text>
+              <View
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 8,
+                  backgroundColor: colors.success + '15',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.success }}>
+                  ✓ Done
+                </Text>
+              </View>
             )}
+
           </View>
         </View>
         <TouchableOpacity
@@ -576,23 +713,46 @@ function HabitCard({ habit, isLogged, onLog, colors, delay = 0 }) {
   );
 }
 
+function getXPLevel(score) {
+  const levels = [
+    { level: 1, min: 0, max: 100 },
+    { level: 2, min: 100, max: 250 },
+    { level: 3, min: 250, max: 500 },
+    { level: 4, min: 500, max: 1000 },
+    { level: 5, min: 1000, max: 2000 },
+    { level: 6, min: 2000, max: 3500 },
+    { level: 7, min: 3500, max: 5000 },
+    { level: 8, min: 5000, max: 7000 },
+    { level: 9, min: 7000, max: 10000 },
+    { level: 10, min: 10000, max: 99999 },
+  ];
+  const current = levels.find(l => score >= l.min && score < l.max) || levels[0];
+  const progress = (score - current.min) / (current.max - current.min);
+  return { level: current.level, progress: Math.min(progress, 1), min: current.min, max: current.max, score };
+}
+
 const makeStyles = (colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   scroll: { paddingBottom: 24 },
-  header: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', paddingHorizontal: 22,
-    paddingTop: 20, paddingBottom: 16,
-  },
-  greeting: { fontSize: 23, fontWeight: '900', color: colors.text, letterSpacing: -0.4 },
-  date: { fontSize: 12, color: colors.textSecondary, marginTop: 3, fontWeight: '500' },
+ header: {
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  paddingHorizontal: 20,
+  paddingTop: 20,
+  paddingBottom: 24,
+  borderBottomLeftRadius: 28,
+  borderBottomRightRadius: 28,
+},
+  greetingSmall: { fontSize: 13, color: 'rgba(255,255,255,0.7)', fontWeight: '500' },
+  date: { fontSize: 20, fontWeight: '800', color: '#FFFFFF', letterSpacing: -0.5 },
   avatar: {
-    width: 44, height: 44, borderRadius: 22,
-    backgroundColor: colors.surface,
-    borderWidth: 2.5, borderColor: colors.primary,
-    justifyContent: 'center', alignItems: 'center',
-  },
-  avatarText: { color: colors.primary, fontWeight: '900', fontSize: 17 },
+  width: 42, height: 42, borderRadius: 21,
+  backgroundColor: 'rgba(255,255,255,0.25)',
+  borderWidth: 2, borderColor: 'rgba(255,255,255,0.5)',
+  justifyContent: 'center', alignItems: 'center',
+},
+  avatarText: { color: '#FFFFFF', fontWeight: '800', fontSize: 17 },
   scoreCard: {
     marginHorizontal: 20, marginBottom: 14,
     backgroundColor: colors.card, borderRadius: 26,
@@ -664,4 +824,60 @@ const makeStyles = (colors) => StyleSheet.create({
   popupLabel: { fontSize: 10, color: colors.primary, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1.5 },
   popupName: { fontSize: 17, color: colors.text, fontWeight: '900', marginTop: 2 },
   popupDesc: { fontSize: 11, color: colors.textSecondary, marginTop: 3 },
+
+  quoteCard: {
+  marginHorizontal: 20,
+  marginBottom: 14,
+  backgroundColor: colors.primary + '12',
+  borderRadius: 18,
+  padding: 16,
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 12,
+  borderWidth: 1,
+  borderColor: colors.primary + '25',
+},
+quoteIcon: { fontSize: 20 },
+quoteText: {
+  flex: 1,
+  fontSize: 13,
+  color: colors.primary,
+  fontStyle: 'italic',
+  lineHeight: 20,
+  fontWeight: '500',
+},
+
+xpCard: {
+  marginHorizontal: 20,
+  marginBottom: 14,
+  backgroundColor: colors.card,
+  borderRadius: 18,
+  padding: 16,
+  borderWidth: 1,
+  borderColor: colors.border,
+},
+xpHeader: {
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  marginBottom: 10,
+},
+xpLevelBadge: {
+  fontSize: 14,
+  fontWeight: '800',
+  color: colors.primary,
+},
+xpScore: {
+  fontSize: 12,
+  fontWeight: '600',
+},
+xpBarBg: {
+  height: 8,
+  borderRadius: 4,
+  overflow: 'hidden',
+},
+xpBarFill: {
+  height: '100%',
+  borderRadius: 4,
+},
 });

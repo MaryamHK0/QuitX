@@ -197,9 +197,8 @@ export default function HistoryScreen() {
               <Svg width={CHART_WIDTH} height={CHART_HEIGHT}>
                 <Defs>
                   <LinearGradient id="ecgGrad" x1="0" y1="0" x2="1" y2="0">
-                    <Stop offset="0" stopColor={colors.primary} stopOpacity="0.5" />
-                    <Stop offset="0.6" stopColor={colors.primary} stopOpacity="1" />
-                    <Stop offset="1" stopColor={colors.success} stopOpacity="0.7" />
+                    <Stop offset="0" stopColor={colors.primary} stopOpacity="0.7" />
+                    <Stop offset="1" stopColor={colors.primary} stopOpacity="1" />
                   </LinearGradient>
                 </Defs>
 
